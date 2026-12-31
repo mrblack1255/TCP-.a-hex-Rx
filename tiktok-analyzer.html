@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TikTok Account Analyzer</title>
+<style>
+:root{--bg:#0f1014;--card:#1a1c23;--line:#2c2f3a;--text:#f2f3f5;--mute:#9aa0ad;--a:#fe2c55;--b:#25f4ee}
+*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;background:var(--bg);color:var(--text)}
+main{max-width:900px;margin:auto;padding:20px 14px 60px}h1{margin:0 0 4px;font-size:26px}h2{font-size:17px;margin:24px 0 10px}
+.mute{color:var(--mute);font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+input{flex:1;min-width:180px;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:11px;font-size:16px}
+button{border:0;border-radius:10px;padding:11px 18px;background:var(--a);color:#fff;font-weight:600;cursor:pointer}
+button.alt{background:var(--line)}button:disabled{opacity:.5}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.num{font-size:22px;font-weight:700}
+.profile{display:flex;gap:14px;align-items:center}.profile img{width:72px;height:72px;border-radius:50%}
+.bars{display:flex;align-items:flex-end;gap:3px;height:150px}.bars div{flex:1;background:var(--b);border-radius:3px 3px 0 0;min-height:2px}
+.scroll{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:620px}
+th,td{padding:8px;border-bottom:1px solid var(--line);text-align:right}th:first-child,td:first-child{text-align:left;max-width:260px}
+a{color:var(--b)}#msg{margin-top:10px;color:#ffb4c0}.warn{border-color:#c99a2e;color:#f3d58a;margin-top:14px}
+</style>
+</head>
+<body>
+<main>
+<h1>TikTok Account Analyzer</h1>
+<div class="mute">Public profile stats and recent video performance</div>
+<form id="form" class="card" style="margin-top:14px">
+  <div class="row" style="margin-top:0">
+    <input id="user" placeholder="Username, e.g. @tiktok" autocomplete="off">
+    <button id="go">Analyze</button>
+    <button type="button" class="alt" id="demo">Demo</button>
+  </div>
+  <div class="row"><input id="key" type="password" placeholder="RapidAPI key (TikTok Scraper / tiktok-scraper7)"></div>
+  <div class="mute" style="margin-top:8px">Subscribe to "tiktok-scraper7" on <a href="https://rapidapi.com" target="_blank" rel="noopener">rapidapi.com</a> and paste your key. It is saved only in this browser.</div>
+  <div id="msg" role="status"></div>
+</form>
+<div id="out"></div>
+</main>
+<script>
+const HOST='tiktok-scraper7.p.rapidapi.com';
+const $=id=>document.getElementById(id);
+try{$('key').value=localStorage.getItem('rk')||''}catch(e){}
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmt=n=>Intl.NumberFormat('en',{notation:'compact',maximumFractionDigits:1}).format(n||0);
+const avg=a=>a.length?a.reduce((x,y)=>x+y,0)/a.length:0;
+const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+
+async function api(path,key){
+  const r=await fetch('https://'+HOST+path,{headers:{'x-rapidapi-key':key,'x-rapidapi-host':HOST}});
+  if(r.status===401||r.status===403)throw Error('API key rejected, or you are not subscribed to this API.');
+  if(r.status===429)throw Error('API request limit reached. Try again later.');
+  if(!r.ok)throw Error('API error '+r.status);
+  const j=await r.json();
+  if(j.code!==0)throw Error(j.msg||j.message||'Account not found.');
+  return j.data;
+}
+
+function render(info,videos,isDemo){
+  const u=info.user,s=info.stats;
+  const v=videos.map(x=>({id:x.video_id,title:x.title||'(no caption)',time:x.create_time,plays:+x.play_count||0,likes:+x.digg_count||0,comments:+x.comment_count||0,shares:+x.share_count||0}));
+  v.forEach(x=>x.er=x.plays?(x.likes+x.comments+x.shares)/x.plays*100:0);
+  const plays=v.reduce((t,x)=>t+x.plays,0);
+  const er=plays?v.reduce((t,x)=>t+x.likes+x.comments+x.shares,0)/plays*100:0;
+  const times=v.map(x=>x.time).filter(Boolean).sort((a,b)=>a-b);
+  const span=times.length>1?(times.at(-1)-times[0])/604800:0;
+  const perWeek=span?((times.length-1)/span).toFixed(1):'–';
+  const days=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+  const group=keyFn=>{const g={};v.forEach(x=>{if(x.time)(g[keyFn(new Date(x.time*1000))]??=[]).push(x.plays)});return Object.entries(g).map(([k,a])=>[k,median(a),a.length]).sort((a,b)=>b[1]-a[1])};
+  const bestDay=group(d=>days[d.getDay()])[0], bestHour=group(d=>d.getHours())[0];
+  const tags={};v.forEach(x=>(x.title.match(/#[\p{L}\p{M}\p{N}_]+/gu)||[]).forEach(t=>(tags[t.toLowerCase()]??=[]).push(x.plays)));
+  const topTags=Object.entries(tags).map(([t,a])=>[t,a.length,avg(a)]).sort((a,b)=>b[1]-a[1]).slice(0,8);
+  const card=(l,val)=>`<div class="card"><div class="mute">${l}</div><div class="num">${val}</div></div>`;
+  const chron=[...v].sort((a,b)=>a.time-b.time),max=Math.max(1,...v.map(x=>x.plays));
+  const avatar=/^https:/.test(u.avatarThumb||'')?`<img src="${esc(u.avatarThumb)}" alt="">`:'';
+  $('out').innerHTML=
+  (isDemo?'<div class="card warn"><b>DEMO DATA.</b> Made-up numbers to show the layout, not a real account.</div>':'')+
+  `<div class="card profile" style="margin-top:14px">${avatar}<div><b>${esc(u.nickname)}</b> ${u.verified?'✔️':''}<div class="mute">@${esc(u.uniqueId)}</div><div>${esc(u.signature)}</div></div></div>
+  <h2>Account</h2><div class="grid">${card('Followers',fmt(s.followerCount))}${card('Following',fmt(s.followingCount))}${card('Total likes',fmt(s.heartCount??s.heart))}${card('Videos',fmt(s.videoCount))}</div>`+
+  (v.length?`<h2>Last ${v.length} videos</h2><div class="grid">
+  ${card('Average views',fmt(avg(v.map(x=>x.plays))))}${card('Median views',fmt(median(v.map(x=>x.plays))))}${card('Engagement by views',er.toFixed(2)+'%')}${card('Posts per week',perWeek)}
+  ${card('Views ÷ followers',s.followerCount?(median(v.map(x=>x.plays))/s.followerCount*100).toFixed(1)+'%':'–')}
+  ${card('Best day (median)',bestDay?`${bestDay[0]} <span class="mute">n=${bestDay[2]}</span>`:'–')}
+  ${card('Best hour (your time)',bestHour?`${bestHour[0]}:00 <span class="mute">n=${bestHour[2]}</span>`:'–')}</div>
+  <div class="mute">Best day and hour are only hints when n (number of videos) is small. Pinned or old videos can skew results.</div>
+  <h2>Views per video (oldest → newest)</h2><div class="card bars">${chron.map(x=>`<div style="height:${x.plays/max*100}%" title="${fmt(x.plays)} views"></div>`).join('')}</div>
+  <h2>Top hashtags</h2><div class="card">${topTags.map(([t,n,a])=>`<div>${esc(t)} <span class="mute">used ${n}× · avg ${fmt(a)} views</span></div>`).join('')||'<span class="mute">No hashtags found</span>'}</div>
+  <h2>Top videos</h2><div class="card scroll"><table><tr><th>Caption</th><th>Views</th><th>Likes</th><th>Comments</th><th>Shares</th><th>Eng.</th></tr>
+  ${[...v].sort((a,b)=>b.plays-a.plays).slice(0,10).map(x=>`<tr><td>${isDemo?esc(x.title):`<a target="_blank" rel="noopener" href="https://www.tiktok.com/@${encodeURIComponent(u.uniqueId)}/video/${encodeURIComponent(x.id)}">${esc(x.title.slice(0,70))}</a>`}</td><td>${fmt(x.plays)}</td><td>${fmt(x.likes)}</td><td>${fmt(x.comments)}</td><td>${fmt(x.shares)}</td><td>${x.er.toFixed(1)}%</td></tr>`).join('')}</table></div>`
+  :'<div class="card" style="margin-top:14px">No videos were returned.</div>');
+}
+
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const name=$('user').value.trim().replace(/^.*tiktok\.com\/@/,'').replace(/^@/,'').split(/[/?]/)[0];
+  const key=$('key').value.trim();
+  $('out').innerHTML='';
+  if(!/^[\w.]{2,24}$/.test(name))return $('msg').textContent='Enter a valid username.';
+  if(!key)return $('msg').textContent='Paste your RapidAPI key, or press Demo.';
+  try{localStorage.setItem('rk',key)}catch(e){}
+  $('go').disabled=true;$('msg').textContent='Loading…';
+  try{
+    const q=encodeURIComponent(name);
+    const info=await api('/user/info?unique_id='+q,key);
+    let posts=[],note='';
+    try{posts=(await api('/user/posts?unique_id='+q+'&count=30&cursor=0',key)).videos||[]}
+    catch(err){note='Profile loaded, but videos failed: '+err.message}
+    render(info,posts,false);$('msg').textContent=note;
+  }catch(err){$('msg').textContent=err.message}
+  $('go').disabled=false;
+};
+$('demo').onclick=()=>{
+  const now=Date.now()/1000|0;
+  const videos=Array.from({length:24},(_,i)=>{const p=Math.round(5000+Math.abs(Math.sin(i*2.7))*90000);return{video_id:i,title:`Sample video ${i+1} #demo ${i%3?'#tips':'#fun'}`,create_time:now-i*200000,play_count:p,digg_count:p*.08|0,comment_count:p*.004|0,share_count:p*.006|0}});
+  $('msg').textContent='';
+  render({user:{uniqueId:'demo_account',nickname:'Demo Account',signature:'Sample profile'},stats:{followerCount:125000,followingCount:180,heartCount:2400000,videoCount:210}},videos,true);
+};
+</script>
+</body>
+</html>
